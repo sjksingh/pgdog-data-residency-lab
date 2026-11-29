@@ -1,0 +1,91 @@
+== 02 data model: sharded answers, omnisharded questions + tenant_directory
+   run at 2026-11-29T01:23:34Z
+   PgDog v0.1.66, PostgreSQL 17.5 (Debian 17.5-1.pgdg130+1)
+
+### D1  read the shared catalogue, no key
+expect: allowed, one database answers
+  SQL> SELECT inet_server_addr() AS served_by, count(*) AS questions FROM questions;
+  OUT   served_by  | questions 
+  OUT  ------------+-----------
+  OUT   172.27.0.3 (us db) |         5
+  OUT  (1 row)
+
+### D2  sticky: three reads, one connection
+expect: same database each time
+  SQL> SELECT inet_server_addr() AS served_by FROM questions LIMIT 1;
+  SQL> SELECT inet_server_addr() AS served_by FROM questions LIMIT 1;
+  SQL> SELECT inet_server_addr() AS served_by FROM questions LIMIT 1;
+  OUT   served_by  
+  OUT  ------------
+  OUT   172.27.0.4 (eu db)
+  OUT  (1 row)
+  OUT  
+  OUT   served_by  
+  OUT  ------------
+  OUT   172.27.0.4 (eu db)
+  OUT  (1 row)
+  OUT  
+  OUT   served_by  
+  OUT  ------------
+  OUT   172.27.0.4 (eu db)
+  OUT  (1 row)
+
+### D3  where does this tenant live?
+expect: eu
+  SQL> SELECT tenant_id, region, inet_server_addr() AS served_by FROM tenant_directory WHERE tenant_id = '33333333-0000-4000-8000-000000000001';
+  OUT                tenant_id               | region | served_by  
+  OUT  --------------------------------------+--------+------------
+  OUT   33333333-0000-4000-8000-000000000001 | eu     | 172.27.0.3 (us db)
+  OUT  (1 row)
+
+### D4  write with the region the directory returned
+expect: eu db
+  SQL> INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('eu', '33333333-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000002', 'r02: yes, AES-256 at rest') RETURNING inet_server_addr() AS served_by;
+  OUT   served_by  
+  OUT  ------------
+  OUT   172.27.0.4 (eu db)
+  OUT  (1 row)
+
+### D5  join answers with questions, key present
+expect: eu db, join runs locally
+  SQL> SELECT a.region, q.code, q.prompt, a.output, inet_server_addr() AS served_by FROM answers a JOIN questions q ON q.id = a.question_id WHERE a.region = 'eu' AND a.output LIKE 'r02%';
+  OUT   region |  code  |               prompt                |          output           | served_by  
+  OUT  --------+--------+-------------------------------------+---------------------------+------------
+  OUT   eu     | ENC-01 | Is customer data encrypted at rest? | r02: yes, AES-256 at rest | 172.27.0.4 (eu db)
+  OUT  (1 row)
+
+### D6  join without the key
+expect: refused
+  SQL> SELECT count(*) FROM answers a JOIN questions q ON q.id = a.question_id;
+  OUT  ERROR:  cross-shard queries are disabled
+  OUT  DETAIL:  query doesn't have a sharding key: SELECT count(*) FROM answers a JOIN questions q ON q.id = a.question_id;
+
+### D7  write to the shared catalogue
+expect: refused (would fan out to every region)
+  SQL> INSERT INTO questions (id, code, category, prompt) VALUES ('a0000000-0000-4000-8000-0000000000ff', 'TST-99', 'Test', 'r02');
+  OUT  ERROR:  cross-shard queries are disabled
+  OUT  DETAIL:  query doesn't have a sharding key: INSERT INTO questions (id, code, category, prompt) VALUES ('a0000000-0000-4000-8000-0000000000ff', 'TST-99', 'Test', 'r02');
+
+### D8  US tenant's answer sent as region eu
+expect: refused by the directory foreign key
+  SQL> INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('eu', '11111111-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'r02 wrong home');
+  OUT  ERROR:  insert or update on table "answers" violates foreign key constraint "answers_tenant_region_fk"
+  OUT  DETAIL:  Key (tenant_id, region)=(11111111-0000-4000-8000-000000000001, eu) is not present in table "tenant_directory".
+
+### D9  tenant not in the directory
+expect: refused by the directory foreign key
+  SQL> INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('eu', '99999999-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'r02 unknown tenant');
+  OUT  ERROR:  insert or update on table "answers" violates foreign key constraint "answers_tenant_region_fk"
+  OUT  DETAIL:  Key (tenant_id, region)=(99999999-0000-4000-8000-000000000001, eu) is not present in table "tenant_directory".
+
+### D10  question not in the catalogue
+expect: refused by the questions foreign key
+  SQL> INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('eu', '33333333-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-0000000000ee', 'r02 unknown question');
+  OUT  ERROR:  insert or update on table "answers" violates foreign key constraint "answers_question_fk"
+  OUT  DETAIL:  Key (question_id)=(a0000000-0000-4000-8000-0000000000ee) is not present in table "questions".
+
+### D11  shared copies identical on every database (direct)
+  us-db    questions=5 md5=bb8687b34d8a1095da90563fd97e4c0e  tenants=6 md5=31933b88e05b45d9451f9de08423373c
+  apac-db  questions=5 md5=bb8687b34d8a1095da90563fd97e4c0e  tenants=6 md5=31933b88e05b45d9451f9de08423373c
+  eu-db    questions=5 md5=bb8687b34d8a1095da90563fd97e4c0e  tenants=6 md5=31933b88e05b45d9451f9de08423373c
+  (cleaned up)

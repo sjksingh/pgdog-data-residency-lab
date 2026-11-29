@@ -1,0 +1,55 @@
+# PgDog v0.1.66 for the residency lab: the configuration explained in the post.
+[general]
+host = "0.0.0.0"
+port = 6432
+cross_shard_disabled = true      # fail closed: a query PgDog cannot place in one region is refused
+omnisharded_sticky = true        # a connection keeps reading the same copy of a shared table
+openmetrics_port = 9090
+
+# One logical database, three shards: one per region.
+[[databases]]
+name = "assess_lab"
+host = "us-db"
+port = 5432
+database_name = "assess_lab"
+shard = 0
+
+[[databases]]
+name = "assess_lab"
+host = "apac-db"
+port = 5432
+database_name = "assess_lab"
+shard = 1
+
+[[databases]]
+name = "assess_lab"
+host = "eu-db"
+port = 5432
+database_name = "assess_lab"
+shard = 2
+
+# The only regulated table. Every table NOT listed here is omnisharded by default.
+[[sharded_tables]]
+database = "assess_lab"
+name = "answers"
+column = "region"
+data_type = "varchar"            # PgDog's string type; the column itself is text
+
+# List mapping: exact string match. No default shard, on purpose.
+[[sharded_tables.mapping]]
+values = ["us"]
+shard = 0
+
+[[sharded_tables.mapping]]
+values = ["apac"]
+shard = 1
+
+[[sharded_tables.mapping]]
+values = ["eu"]
+shard = 2
+
+# Never move rows between shards on UPDATE. The UPDATE goes to the original shard, where
+# CHECK (region = '<shard>') rejects it and the transaction aborts normally.
+# See scripts/03-update-bug.sh for why the default ("error") is unsafe in v0.1.66.
+[rewrite]
+shard_key = "ignore"

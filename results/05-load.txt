@@ -1,0 +1,50 @@
+== 05 load: 60s, target 60 tx/s, 6 clients, pgbench -M prepared
+   run at 2026-11-29T01:24:38Z
+   PgDog v0.1.66, PostgreSQL 17.5 (Debian 17.5-1.pgdg130+1)
+pgbench (17.5 (Debian 17.5-1.pgdg130+1))
+progress: 15.0 s, 57.7 tps, lat 1.866 ms stddev 1.867, 0 failed, lag 0.106 ms
+progress: 30.0 s, 60.1 tps, lat 1.833 ms stddev 1.640, 0 failed, lag 0.108 ms
+progress: 45.0 s, 58.2 tps, lat 1.730 ms stddev 0.870, 0 failed, lag 0.099 ms
+transaction type: multiple scripts
+scaling factor: 1
+query mode: prepared
+number of clients: 6
+number of threads: 2
+maximum number of tries: 1
+duration: 60 s
+number of transactions actually processed: 3594
+number of failed transactions: 0 (0.000%)
+latency average = 1.815 ms
+latency stddev = 1.572 ms
+rate limit schedule lag: avg 0.102 (max 7.790) ms
+initial connection time = 28.141 ms
+tps = 59.951421 (without initial connection time)
+SQL script 1: /tmp/us.sql
+ - weight: 1 (targets 33.3% of total)
+ - 1195 transactions (33.2% of total, tps = 19.933764)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 1.773 ms
+ - latency stddev = 1.098 ms
+SQL script 2: /tmp/apac.sql
+ - weight: 1 (targets 33.3% of total)
+ - 1198 transactions (33.3% of total, tps = 19.983807)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 1.864 ms
+ - latency stddev = 2.137 ms
+SQL script 3: /tmp/eu.sql
+ - weight: 1 (targets 33.3% of total)
+ - 1201 transactions (33.4% of total, tps = 20.033850)
+ - number of failed transactions: 0 (0.000%)
+ - latency average = 1.809 ms
+ - latency stddev = 1.279 ms
+
+---- counted directly on each database ----
+  us-db    rows=1195  foreign_region=0  tenant_homed_elsewhere=0
+  apac-db  rows=1198  foreign_region=0  tenant_homed_elsewhere=0
+  eu-db    rows=1201  foreign_region=0  tenant_homed_elsewhere=0
+
+---- guard constraints (direct, eu-db) ----
+answers_question_fk  validated=true  FOREIGN KEY (question_id) REFERENCES questions(id)
+answers_region_check  validated=true  CHECK ((region = 'eu'::text))
+answers_tenant_region_fk  validated=true  FOREIGN KEY (tenant_id, region) REFERENCES tenant_directory(tenant_id, region)
+  (cleaned up)

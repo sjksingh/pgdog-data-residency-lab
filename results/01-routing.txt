@@ -1,0 +1,196 @@
+== 01 routing: query shapes through PgDog
+   run at 2026-11-29T01:23:13Z
+   PgDog v0.1.66, PostgreSQL 17.5 (Debian 17.5-1.pgdg130+1)
+
+---- routed to exactly one region ----
+
+### S01  literal key
+expect: eu db
+  SQL> SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers WHERE region = 'eu';
+  OUT   served_by  | rows 
+  OUT  ------------+------
+  OUT   172.27.0.4 (eu db) |    1
+  OUT  (1 row)
+
+### S02  bind parameter (extended protocol)
+expect: eu db
+  SQL> SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers WHERE region = $1 \bind eu \g
+  OUT   served_by  | rows 
+  OUT  ------------+------
+  OUT   172.27.0.4 (eu db) |    1
+  OUT  (1 row)
+
+### S04  IN with one value
+expect: eu db
+  SQL> SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers WHERE region IN ('eu');
+  OUT   served_by  | rows 
+  OUT  ------------+------
+  OUT   172.27.0.4 (eu db) |    1
+  OUT  (1 row)
+
+### S05  key inside a CTE
+expect: eu db
+  SQL> WITH x AS (SELECT * FROM answers WHERE region = 'eu') SELECT inet_server_addr() AS served_by, count(*) AS rows FROM x;
+  OUT   served_by  | rows 
+  OUT  ------------+------
+  OUT   172.27.0.4 (eu db) |    1
+  OUT  (1 row)
+
+### S06  key inside a FROM subquery
+expect: eu db
+  SQL> SELECT inet_server_addr() AS served_by, count(*) AS rows FROM (SELECT * FROM answers WHERE region = 'eu') s;
+  OUT   served_by  | rows 
+  OUT  ------------+------
+  OUT   172.27.0.4 (eu db) |    1
+  OUT  (1 row)
+
+### S07  key plus other filters
+expect: eu db
+  SQL> SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers WHERE tenant_id = '33333333-0000-4000-8000-000000000001' AND region = 'eu';
+  OUT   served_by  | rows 
+  OUT  ------------+------
+  OUT   172.27.0.4 (eu db) |    1
+  OUT  (1 row)
+
+### S11  INSERT ... RETURNING
+expect: eu db
+  SQL> INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('eu', '33333333-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'r01 s11') RETURNING inet_server_addr() AS served_by;
+  OUT   served_by  
+  OUT  ------------
+  OUT   172.27.0.4 (eu db)
+  OUT  (1 row)
+
+### S12  INSERT with bind parameters
+expect: apac db
+  SQL> INSERT INTO answers (region, tenant_id, question_id, output) VALUES ($1, '22222222-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'r01 s12') RETURNING inet_server_addr() AS served_by \bind apac \g
+  OUT   served_by  
+  OUT  ------------
+  OUT   172.27.0.2 (apac db)
+  OUT  (1 row)
+
+### S14  DELETE with key
+expect: eu db
+  SQL> DELETE FROM answers WHERE region = 'eu' AND output = 'r01 s11' RETURNING inet_server_addr() AS served_by;
+  OUT   served_by  
+  OUT  ------------
+  OUT   172.27.0.4 (eu db)
+  OUT  (1 row)
+
+### S20  sharding-key comment, no WHERE
+expect: eu db
+  SQL> /* pgdog_sharding_key: eu */ SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers;
+  OUT   served_by  | rows 
+  OUT  ------------+------
+  OUT   172.27.0.4 (eu db) |    1
+  OUT  (1 row)
+
+---- refused before any database sees it ----
+
+### T2  unknown region 'mars'
+expect: refused
+  SQL> INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('mars', '33333333-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'x');
+  OUT  ERROR:  cross-shard queries are disabled
+  OUT  DETAIL:  query doesn't have a sharding key: INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('mars', '33333333-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'x');
+
+### T3  read with no region
+expect: refused
+  SQL> SELECT count(*) FROM answers;
+  OUT  ERROR:  cross-shard queries are disabled
+  OUT  DETAIL:  query doesn't have a sharding key: SELECT count(*) FROM answers;
+
+### T5  update with no region
+expect: refused
+  SQL> UPDATE answers SET output = 'x' WHERE tenant_id = '33333333-0000-4000-8000-000000000001';
+  OUT  ERROR:  cross-shard queries are disabled
+  OUT  DETAIL:  query doesn't have a sharding key: UPDATE answers SET output = 'x' WHERE tenant_id = '33333333-0000-4000-8000-000000000001';
+
+### T6  one INSERT, two regions
+expect: refused
+  SQL> INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('us', '11111111-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'x'), ('eu', '33333333-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'x');
+  OUT  ERROR:  cross-shard queries are disabled
+  OUT  DETAIL:  query doesn't have a sharding key: INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('us', '11111111-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'x'), ('eu', '33333333-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'x');
+
+### T8  DDL through PgDog
+expect: refused
+  SQL> CREATE TABLE should_fail (id int);
+  OUT  ERROR:  cross-shard queries are disabled
+  OUT  DETAIL:  query doesn't have a sharding key: CREATE TABLE should_fail (id int);
+
+### S08  OR across two regions
+expect: refused
+  SQL> SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers WHERE region = 'eu' OR region = 'us';
+  OUT  ERROR:  cross-shard queries are disabled
+  OUT  DETAIL:  query doesn't have a sharding key: SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers WHERE region = 'eu' OR region = 'us';
+
+### S09  function on the key
+expect: refused
+  SQL> SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers WHERE region = lower('EU');
+  OUT  ERROR:  cross-shard queries are disabled
+  OUT  DETAIL:  query doesn't have a sharding key: SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers WHERE region = lower('EU');
+
+### S10  wrong case 'EU'
+expect: refused
+  SQL> SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers WHERE region = 'EU';
+  OUT  ERROR:  cross-shard queries are disabled
+  OUT  DETAIL:  query doesn't have a sharding key: SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers WHERE region = 'EU';
+
+### S15  COPY into one region
+expect: refused
+  SQL> COPY answers (region, tenant_id, question_id, output) FROM STDIN WITH (FORMAT csv);
+  SQL> eu,33333333-0000-4000-8000-000000000001,a0000000-0000-4000-8000-000000000001,r01 copy
+  SQL> \.
+  OUT  ERROR:  cross-shard queries are disabled
+  OUT  DETAIL:  query doesn't have a sharding key: COPY answers (region, tenant_id, question_id, output) FROM STDIN WITH (FORMAT csv);
+  OUT  invalid command \.
+  OUT  ERROR:  parser: Error parsing query: Invalid statement: syntax error at or near "eu"
+  OUT  DETAIL:  eu,33333333-0000-4000-8000-000000000001,a0000000-0000-4000-8000-000000000001,r01 copy
+
+### S03  SQL PREPARE / EXECUTE
+expect: refused unless prepared_statements = full
+  SQL> PREPARE q(text) AS SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers WHERE region = $1;
+  SQL> EXECUTE q('eu');
+  OUT  ERROR:  execute requires prepared statements to be set to full
+  OUT  DETAIL:  EXECUTE q('eu');
+
+---- slipped past PgDog, stopped by the database ----
+
+### S16  INSERT with no region column
+expect: NOT NULL
+  SQL> INSERT INTO answers (tenant_id, question_id, output) VALUES ('33333333-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'r01 keyless');
+  OUT  ERROR:  null value in column "region" of relation "answers" violates not-null constraint
+  OUT  DETAIL:  Failing row contains (null, 33333333-0000-4000-8000-000000000001, 2db021f8-a82d-4fab-9767-e7f0dc56085e, a0000000-0000-4000-8000-000000000001, r01 keyless, 2026-11-29 01:23:28.193551+00).
+
+### S17  comment override to shard 0, eu row
+expect: CHECK on us db
+  SQL> /* pgdog_shard: 0 */ INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('eu', '33333333-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'r01 s17');
+  OUT  ERROR:  new row for relation "answers" violates check constraint "answers_region_check"
+  OUT  DETAIL:  Failing row contains (eu, 33333333-0000-4000-8000-000000000001, 64caa059-ea92-441f-862d-3ce9419140c9, a0000000-0000-4000-8000-000000000001, r01 s17, 2026-11-29 01:23:29.294266+00).
+
+### S18  SET pgdog.shard = 0, eu row
+expect: CHECK on us db
+  SQL> SET pgdog.shard TO 0;
+  SQL> INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('eu', '33333333-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'r01 s18');
+  OUT  ERROR:  new row for relation "answers" violates check constraint "answers_region_check"
+  OUT  DETAIL:  Failing row contains (eu, 33333333-0000-4000-8000-000000000001, 7da3be9c-fe40-4f9c-9eae-deaaf6c6d13c, a0000000-0000-4000-8000-000000000001, r01 s18, 2026-11-29 01:23:30.369409+00).
+
+### S19  comment override read, no key
+expect: eu db (reads are not blocked)
+  SQL> /* pgdog_shard: 2 */ SELECT inet_server_addr() AS served_by, count(*) AS rows FROM answers;
+  OUT   served_by  | rows 
+  OUT  ------------+------
+  OUT   172.27.0.4 (eu db) |    1
+  OUT  (1 row)
+
+### S21  one transaction, two regions
+expect: accepted (no two-phase commit)
+  SQL> BEGIN;
+  SQL> INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('us', '11111111-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'r01 tx us');
+  SQL> INSERT INTO answers (region, tenant_id, question_id, output) VALUES ('eu', '33333333-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001', 'r01 tx eu');
+  SQL> COMMIT;
+  OUT  
+
+---- placement, counted directly on each database ----
+  us-db    us:r01 tx us
+  apac-db  apac:r01 s12
+  eu-db    eu:r01 seed | eu:r01 tx eu
+  (cleaned up)

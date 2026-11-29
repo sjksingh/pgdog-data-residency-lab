@@ -1,0 +1,48 @@
+== 04 region down: stop eu-db
+   run at 2026-11-29T01:23:55Z
+   PgDog v0.1.66, PostgreSQL 17.5 (Debian 17.5-1.pgdg130+1)
+
+---- all regions up ----
+  write us    write ok INSERT 0 1 
+  write apac  write ok INSERT 0 1 
+  write eu    write ok INSERT 0 1 
+  shared read #1 (new connection): questions=5
+  shared read #2 (new connection): questions=5
+  shared read #3 (new connection): questions=5
+  shared read #4 (new connection): questions=5
+  shared read #5 (new connection): questions=5
+  shared read #6 (new connection): questions=5
+
+---- stopping eu-db ----
+ Container pgdog-data-residency-lab-eu-db-1  Stopped
+
+---- EU down ----
+  write us    write ok INSERT 0 1 
+  write apac  write ok INSERT 0 1 
+  write eu    FATAL:  checkout timeout server closed the connection unexpectedly 
+  shared read #1 (new connection): FATAL:  all replicas down
+  shared read #2 (new connection): FATAL:  all replicas down
+  shared read #3 (new connection): questions=5
+  shared read #4 (new connection): FATAL:  all replicas down
+  shared read #5 (new connection): questions=5
+  shared read #6 (new connection): FATAL:  all replicas down
+
+---- starting eu-db ----
+ Container pgdog-data-residency-lab-eu-db-1  Started
+
+---- EU back ----
+  write us    write ok INSERT 0 1 
+  write apac  write ok INSERT 0 1 
+  write eu    write ok INSERT 0 1 
+  shared read #1 (new connection): questions=5
+  shared read #2 (new connection): questions=5
+  shared read #3 (new connection): questions=5
+  shared read #4 (new connection): questions=5
+  shared read #5 (new connection): questions=5
+  shared read #6 (new connection): questions=5
+
+---- where did the probe rows land? (direct) ----
+  us-db    us rows=3
+  apac-db  apac rows=3
+  eu-db    eu rows=2
+  (cleaned up)

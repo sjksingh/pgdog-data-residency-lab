@@ -1,0 +1,4 @@
+[[users]]
+name = "residency_app"
+database = "assess_lab"
+password = "residency_app"    # demo password, matches sql/init.sh

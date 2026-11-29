@@ -1,0 +1,79 @@
+# PgDog data-residency lab: three PostgreSQL databases stand in for three regions,
+# PgDog routes every query to exactly one of them (or refuses it).
+#
+#   us-db   -> shard 0      pgdog          :6432  fixed config (rewrite.shard_key = "ignore")
+#   apac-db -> shard 1      pgdog-default  :6432  PgDog defaults, used only to reproduce the
+#   eu-db   -> shard 2                             sharding-key UPDATE data-loss bug
+#
+# Everything runs on one Docker network. "Regions" are separate databases with separate
+# storage, not separate geographies. Demo passwords only; never reuse them.
+# Small resource limits: the whole lab fits in under 2.5 GB and 3 CPUs. No ports are published.
+
+x-region-db: &region-db
+  image: postgres:17.5
+  mem_limit: 512m
+  cpus: 0.5
+  environment:
+    POSTGRES_PASSWORD: postgres
+  volumes:
+    - ./sql:/sql:ro
+    - ./sql/init.sh:/docker-entrypoint-initdb.d/00-init.sh:ro
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U residency_app -d assess_lab"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+services:
+  us-db:
+    <<: *region-db
+    environment:
+      POSTGRES_PASSWORD: postgres
+      REGION: us
+  apac-db:
+    <<: *region-db
+    environment:
+      POSTGRES_PASSWORD: postgres
+      REGION: apac
+  eu-db:
+    <<: *region-db
+    environment:
+      POSTGRES_PASSWORD: postgres
+      REGION: eu
+
+  pgdog:
+    image: ghcr.io/pgdogdev/pgdog:v0.1.66
+    mem_limit: 256m
+    cpus: 0.5
+    command: ["pgdog", "--config", "/etc/pgdog/pgdog.toml", "--users", "/etc/pgdog/users.toml"]
+    volumes:
+      - ./pgdog:/etc/pgdog:ro
+    depends_on:
+      us-db: { condition: service_healthy }
+      apac-db: { condition: service_healthy }
+      eu-db: { condition: service_healthy }
+
+  pgdog-default:
+    image: ghcr.io/pgdogdev/pgdog:v0.1.66
+    mem_limit: 256m
+    cpus: 0.5
+    command: ["pgdog", "--config", "/etc/pgdog/pgdog-default.toml", "--users", "/etc/pgdog/users.toml"]
+    volumes:
+      - ./pgdog:/etc/pgdog:ro
+    depends_on:
+      us-db: { condition: service_healthy }
+      apac-db: { condition: service_healthy }
+      eu-db: { condition: service_healthy }
+
+  client:
+    image: postgres:17.5
+    mem_limit: 256m
+    cpus: 0.5
+    entrypoint: ["sleep", "infinity"]
+    environment:
+      PGHOST: pgdog
+      PGPORT: "6432"
+      PGDATABASE: assess_lab
+      PGUSER: residency_app
+      PGPASSWORD: residency_app
+    depends_on: [pgdog, pgdog-default]

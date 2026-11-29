@@ -1,0 +1,42 @@
+== 03 sharding-key UPDATE: default config vs fixed config
+   run at 2026-11-29T01:23:42Z
+   PgDog v0.1.66, PostgreSQL 17.5 (Debian 17.5-1.pgdg130+1)
+
+### A. PgDog defaults (pgdog-default), ending with COMMIT   -> expect: row LOST
+  before:
+  us  marker rows=0  n_tup_del=1230
+  eu  marker rows=1  n_tup_del=1232
+  SQL> BEGIN;
+  SQL> UPDATE answers SET region = 'us' WHERE region = 'eu' AND output = 'r03 marker';
+  SQL> COMMIT;
+  OUT  ERROR:  sharding key updates are forbidden
+  OUT  DETAIL:  UPDATE answers SET region = 'us' WHERE region = 'eu' AND output = 'r03 marker';
+  after:
+  us  marker rows=0  n_tup_del=1230
+  eu  marker rows=0  n_tup_del=1233
+
+### B. PgDog defaults (pgdog-default), ending with ROLLBACK -> expect: row kept
+  before:
+  us  marker rows=0  n_tup_del=1230
+  eu  marker rows=1  n_tup_del=1233
+  SQL> BEGIN;
+  SQL> UPDATE answers SET region = 'us' WHERE region = 'eu' AND output = 'r03 marker';
+  SQL> ROLLBACK;
+  OUT  ERROR:  sharding key updates are forbidden
+  OUT  DETAIL:  UPDATE answers SET region = 'us' WHERE region = 'eu' AND output = 'r03 marker';
+  after:
+  us  marker rows=0  n_tup_del=1230
+  eu  marker rows=1  n_tup_del=1234
+
+### C. Fixed config (pgdog, shard_key = ignore), COMMIT    -> expect: CHECK error, COMMIT becomes ROLLBACK, row kept
+  before:
+  us  marker rows=0  n_tup_del=1230
+  eu  marker rows=1  n_tup_del=1235
+  SQL> BEGIN;
+  SQL> UPDATE answers SET region = 'us' WHERE region = 'eu' AND output = 'r03 marker';
+  SQL> COMMIT;
+  OUT  ERROR:  new row for relation "answers" violates check constraint "answers_region_check"
+  OUT  DETAIL:  Failing row contains (us, 33333333-0000-4000-8000-000000000001, 454890f3-4744-48ba-9f10-808012f01f9a, a0000000-0000-4000-8000-000000000001, r03 marker, 2026-11-29 01:23:51.472711+00).
+  after:
+  us  marker rows=0  n_tup_del=1230
+  eu  marker rows=1  n_tup_del=1235
