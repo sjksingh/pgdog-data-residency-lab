@@ -2,7 +2,8 @@
 
 Keep each customer's data in its home region with **PostgreSQL + [PgDog](https://github.com/pgdogdev/pgdog)**, and prove it.
 Reproducible Docker lab (PostgreSQL 17.5, PgDog v0.1.66) with real captured results.
-Companion repo to the Medium post **"Keeping Customer Data in Its Region with PgDog: The Router Is Not the Boundary"**.
+Companion repo to the Medium post **[Keeping Customer Data in Its Region with PgDog: The Router Is Not the Boundary](https://medium.com/@sjksingh/keeping-customer-data-in-its-region-with-pgdog-the-router-is-not-the-boundary-d8aa22f67333)** (Part 1 of the data-residency series).
+Part 2, splitting a live database into these regions with zero downtime: [657 Milliseconds, Zero Errors](https://medium.com/@sjksingh/657-milliseconds-zero-errors-splitting-a-live-postgres-database-into-three-regions-with-pgdog-5648c9373d65) · repo [pgdog-online-reshard-lab](https://github.com/sjksingh/pgdog-online-reshard-lab).
 
 ![PgDog refuses what it cannot route; the database stops what slips past](graphics/01-routing-and-guards.png)
 
@@ -57,7 +58,7 @@ COMMIT;                                   -- succeeds, and the row is gone from 
 
 PgDog moves a row between shards as `DELETE ... RETURNING` on the old shard plus `INSERT` on the new one.
 In v0.1.66 the DELETE runs before the rewrite-mode check ([`multi_step/update.rs`, `move_row`](https://github.com/pgdogdev/pgdog/blob/v0.1.66/pgdog/src/frontend/client/query_engine/multi_step/update.rs)),
-and the error does not fail the transaction, so `COMMIT` keeps the delete.
+and the error does not fail the transaction, so `COMMIT` keeps the delete. Reported upstream as [pgdogdev/pgdog#2114](https://github.com/pgdogdev/pgdog/issues/2114).
 
 **Mitigation used here:** `rewrite.shard_key = "ignore"` in [`pgdog/pgdog.toml`](pgdog/pgdog.toml). PgDog forwards the UPDATE unchanged,
 the per-region `CHECK` rejects it, and Postgres rolls the transaction back. `scripts/03-update-bug.sh` runs both configs side by side
